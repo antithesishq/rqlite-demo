@@ -28,6 +28,8 @@ import (
 	"github.com/rqlite/rqlite/v10/cmd"
 	"github.com/rqlite/rqlite/v10/db"
 	"github.com/rqlite/rqlite/v10/db/extensions"
+	"github.com/antithesishq/antithesis-sdk-go/assert"
+	"github.com/antithesishq/antithesis-sdk-go/lifecycle"
 	httpd "github.com/rqlite/rqlite/v10/http"
 	"github.com/rqlite/rqlite/v10/internal/rarchive"
 	"github.com/rqlite/rqlite/v10/internal/rtls"
@@ -228,6 +230,10 @@ func main() {
 	if err := createCluster(mainCtx, cfg, len(nodes) > 0, clstrClient, str, httpServ, credStr); err != nil {
 		log.Fatalf("clustering failure: %s", err.Error())
 	}
+
+	// Signal to Antithesis that this node has started and is ready.
+	assert.Reachable("rqlite node startup complete", map[string]any{"node_id": cfg.NodeID})
+	lifecycle.SetupComplete(map[string]any{"node_id": cfg.NodeID})
 
 	// Tell the user the node is ready for HTTP, giving some advice on how to connect.
 	log.Printf("node HTTP API available at %s", cfg.HTTPURL())

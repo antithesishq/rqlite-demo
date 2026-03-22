@@ -1,0 +1,95 @@
+services:
+  rqlite-node-0:
+    container_name: rqlite-node-0
+    hostname: rqlite-node-0
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: antithesis/Dockerfile
+      target: rqlite
+    image: rqlite:latest
+    command: >-
+      -node-id node0
+      -http-addr 0.0.0.0:4001
+      -http-adv-addr rqlite-node-0:4001
+      -raft-addr rqlite-node-0:4002
+      -bootstrap-expect 3
+      -raft-snap 100
+      -raft-snap-wal-size 1048576
+      /rqlite/data
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4001/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rqlite-node-1:
+    container_name: rqlite-node-1
+    hostname: rqlite-node-1
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: antithesis/Dockerfile
+      target: rqlite
+    image: rqlite:latest
+    command: >-
+      -node-id node1
+      -http-addr 0.0.0.0:4001
+      -http-adv-addr rqlite-node-1:4001
+      -raft-addr rqlite-node-1:4002
+      -join rqlite-node-0:4002
+      -bootstrap-expect 3
+      -raft-snap 100
+      -raft-snap-wal-size 1048576
+      /rqlite/data
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4001/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rqlite-node-2:
+    container_name: rqlite-node-2
+    hostname: rqlite-node-2
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: antithesis/Dockerfile
+      target: rqlite
+    image: rqlite:latest
+    command: >-
+      -node-id node2
+      -http-addr 0.0.0.0:4001
+      -http-adv-addr rqlite-node-2:4001
+      -raft-addr rqlite-node-2:4002
+      -join rqlite-node-0:4002
+      -bootstrap-expect 3
+      -raft-snap 100
+      -raft-snap-wal-size 1048576
+      /rqlite/data
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4001/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  workload:
+    container_name: workload
+    hostname: workload
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: antithesis/Dockerfile
+      target: workload
+    image: rqlite-workload:latest
+    depends_on:
+      rqlite-node-0:
+        condition: service_started
+      rqlite-node-1:
+        condition: service_started
+      rqlite-node-2:
+        condition: service_started
+    init: true

@@ -3,6 +3,7 @@ module github.com/rqlite/rqlite/v10
 go 1.25.5
 
 require (
+	github.com/antithesishq/antithesis-sdk-go v0.7.0
 	github.com/aws/aws-sdk-go-v2 v1.41.1
 	github.com/aws/aws-sdk-go-v2/config v1.32.7
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.7
