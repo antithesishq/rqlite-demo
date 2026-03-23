@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/hashicorp/raft"
 	"github.com/rqlite/rqlite/v10/db"
 	"github.com/rqlite/rqlite/v10/internal/rsum"
@@ -371,17 +370,9 @@ func (ss SnapshotSet) ValidateIncrementalChain() error {
 	for i := fullIdx + 1; i < len(ss.items); i++ {
 		snap := ss.items[i]
 		if snap.typ != Incremental {
-			assert.Always(false, "P05: incremental chain invariant holds", map[string]any{
-				"violating_id": snap.id,
-				"full_id":      fullID,
-			})
 			return fmt.Errorf("snapshot %s is not incremental after newest full snapshot %s", snap.id, fullID)
 		}
 	}
-	assert.Always(true, "P05: incremental chain invariant holds", map[string]any{
-		"full_id":    fullID,
-		"chain_size": len(ss.items) - fullIdx - 1,
-	})
 	return nil
 }
 

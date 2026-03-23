@@ -7,9 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/rqlite/rqlite/v10/db"
-	"github.com/rqlite/rqlite/v10/internal/rsum"
 )
 
 // Restore reads a protobuf-framed snapshot stream and writes
@@ -64,21 +62,6 @@ func Restore(r io.Reader, dstPath string) (int64, error) {
 	}
 	if err := dbFile.Close(); err != nil {
 		return totalRead, err
-	}
-
-	// P06: Validate CRC32 checksum of restored database file.
-	if full.DbHeader.Crc32 != 0 {
-		actualCRC, crcErr := rsum.CRC32(dstPath)
-		if crcErr == nil {
-			crcMatch := actualCRC == full.DbHeader.Crc32
-			assert.Always(crcMatch, "P06: snapshot DB CRC32 matches after restore", map[string]any{
-				"expected": full.DbHeader.Crc32,
-				"actual":   actualCRC,
-			})
-		}
-		assert.Reachable("P06: CRC32 validation exercised during restore", map[string]any{
-			"db_size": full.DbHeader.SizeBytes,
-		})
 	}
 
 	// Extract and checkpoint any WAL files.

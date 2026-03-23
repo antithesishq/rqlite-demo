@@ -21,7 +21,6 @@ import (
 	"github.com/mattn/go-sqlite3"
 	command "github.com/rqlite/rqlite/v10/command/proto"
 	"github.com/rqlite/rqlite/v10/db/humanize"
-	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/rqlite/rqlite/v10/internal/rsum"
 	"github.com/rqlite/rqlite/v10/internal/rsync"
 )
@@ -710,14 +709,6 @@ func (db *DB) CheckpointTruncateWithTimeout(dur time.Duration) (err error) {
 		if err := db.SetSynchronousMode(currMode); err != nil {
 			db.logger.Fatalf("failed to reset synchronous mode to %s: %s", currMode, err.Error())
 		}
-		// P22: Verify synchronous mode was restored after checkpoint.
-		actualMode, mErr := db.GetSynchronousMode()
-		if mErr == nil {
-			assert.Always(actualMode == currMode, "P22: synchronous mode restored after truncate checkpoint", map[string]any{
-				"expected": currMode,
-				"actual":   actualMode,
-			})
-		}
 	}()
 
 	ok, _, nMoved, err := checkpointDB(db.rwDB, CheckpointTruncate)
@@ -776,14 +767,6 @@ func (db *DB) CheckpointWithTimeout(mode CheckpointMode, dur time.Duration) (met
 	defer func() {
 		if err := db.SetSynchronousMode(currMode); err != nil {
 			db.logger.Fatalf("failed to reset synchronous mode to %s: %s", currMode, err.Error())
-		}
-		// P22: Verify synchronous mode was restored after checkpoint.
-		actualMode, mErr := db.GetSynchronousMode()
-		if mErr == nil {
-			assert.Always(actualMode == currMode, "P22: synchronous mode restored after checkpoint", map[string]any{
-				"expected": currMode,
-				"actual":   actualMode,
-			})
 		}
 	}()
 

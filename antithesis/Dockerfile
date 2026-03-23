@@ -1,109 +1,120 @@
 # Antithesis Dockerfile for rqlite
-# Multi-stage: instrument → build → runtime (SUT) and workload
+# Multi-stage build: instrument, build rqlited, build workload binaries, assemble images
 
 # =============================================================================
-# Stage 1: Go instrumentor — transforms source for Antithesis coverage
+# Stage 1: Instrument rqlite source with antithesis-go-instrumentor
 # =============================================================================
 FROM golang:1.25-bookworm AS instrumentor
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
+COPY . /src
 
-COPY . .
-
-# Install the Antithesis Go instrumentor and run it.
-# This produces: /instrumented/customer (instrumented source),
-#                 /instrumented/symbols (symbol table .sym.tsv),
-#                 /instrumented/notifier (runtime helper module)
-RUN go get -tool github.com/antithesishq/antithesis-sdk-go/tools/antithesis-go-instrumentor@latest && \
+# Add the Antithesis SDK and instrumentor tool to the module
+RUN go get github.com/antithesishq/antithesis-sdk-go@v0.7.0 && \
+    go get -tool github.com/antithesishq/antithesis-sdk-go/tools/antithesis-go-instrumentor@v0.7.0 && \
     go mod tidy
-RUN mkdir /instrumented && \
-    go tool antithesis-go-instrumentor \
-      -skip_test_files=true \
-      -skip_protobuf_files=true \
-      /src /instrumented
+
+# Run the instrumentor on the full source tree for coverage + assertion cataloging
+RUN mkdir -p /instrumented && \
+    go tool antithesis-go-instrumentor /src /instrumented
 
 # =============================================================================
 # Stage 2: Build rqlited from the instrumented source tree
 # =============================================================================
 FROM golang:1.25-bookworm AS builder
 
-# Install C compiler for CGO (go-sqlite3 requires it)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc libc6-dev && \
-    rm -rf /var/lib/apt/lists/*
+    gcc \
+    libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy the instrumented source tree and notifier module
-COPY --from=instrumentor /instrumented/customer /src
-COPY --from=instrumentor /instrumented/notifier /notifier
+# Copy the instrumented source and notifier from the instrumentor stage.
+# The instrumented go.mod has a replace directive pointing to ../notifier,
+# so notifier must sit one level above the build directory.
+COPY --from=instrumentor /instrumented/customer /instrumented/customer
+COPY --from=instrumentor /instrumented/notifier /instrumented/notifier
+COPY --from=instrumentor /instrumented/symbols /symbols
 
-WORKDIR /src
+WORKDIR /instrumented/customer
 ENV CGO_ENABLED=1
 
 # Build rqlited from the instrumented source
-RUN go build -o /rqlited ./cmd/rqlited/.
+RUN go mod download && go build -o /rqlited ./cmd/rqlited/.
 
 # =============================================================================
-# Stage 3: SUT runtime image — rqlite node
+# Stage 3: Runtime image for rqlited (SUT)
 # =============================================================================
 FROM debian:bookworm-slim AS rqlite
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl && \
-    rm -rf /var/lib/apt/lists/*
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy the instrumented rqlited binary
-COPY --from=builder /rqlited /usr/local/bin/rqlited
+# Create non-root user
+RUN groupadd -g 1000 rqlite && \
+    useradd -u 1000 -g rqlite -m rqlite
 
-# Copy symbol table for Antithesis symbolization
-COPY --from=instrumentor /instrumented/symbols/ /symbols/
+# Copy the instrumented binary
+COPY --from=builder /rqlited /bin/rqlited
+
+# Copy symbols for Antithesis triage
+COPY --from=builder /symbols/ /symbols/
 
 # Create data directory
-RUN mkdir -p /rqlite/data
+RUN mkdir -p /rqlite/file/data && \
+    chown -R rqlite:rqlite /rqlite/file
 
 EXPOSE 4001 4002
 
+USER rqlite
+
 ENTRYPOINT ["rqlited"]
-CMD ["-node-id", "node0", "-http-addr", "0.0.0.0:4001", "-raft-addr", "0.0.0.0:4002", "/rqlite/data"]
 
 # =============================================================================
-# Stage 4: Workload image — test driver
+# Stage 4: Build workload test command binaries from Go
 # =============================================================================
 FROM golang:1.25-bookworm AS workload-builder
 
-WORKDIR /src
-COPY antithesis/workload/go.mod antithesis/workload/go.sum ./
-RUN go mod download
-COPY antithesis/workload/ .
+WORKDIR /workload
+COPY antithesis/workload/ /workload/
 
-# Build the workload entrypoint
-RUN CGO_ENABLED=0 go build -o /workload .
+RUN go mod tidy && go mod download
 
-# Build all test commands
-RUN CGO_ENABLED=0 go build -o /test-cmds/first_init ./cmd/first_init && \
-    CGO_ENABLED=0 go build -o /test-cmds/parallel_driver_write ./cmd/parallel_driver_write && \
-    CGO_ENABLED=0 go build -o /test-cmds/parallel_driver_read ./cmd/parallel_driver_read && \
-    CGO_ENABLED=0 go build -o /test-cmds/parallel_driver_queued_write ./cmd/parallel_driver_queued_write && \
-    CGO_ENABLED=0 go build -o /test-cmds/anytime_check_leader ./cmd/anytime_check_leader && \
-    CGO_ENABLED=0 go build -o /test-cmds/anytime_check_convergence ./cmd/anytime_check_convergence && \
-    CGO_ENABLED=0 go build -o /test-cmds/singleton_driver_backup ./cmd/singleton_driver_backup && \
-    CGO_ENABLED=0 go build -o /test-cmds/eventually_check_writes ./cmd/eventually_check_writes && \
-    CGO_ENABLED=0 go build -o /test-cmds/finally_validate ./cmd/finally_validate
+# Build all test command binaries. Each cmd/<name>/main.go becomes /out/<name>.
+RUN mkdir -p /out && \
+    for cmd_dir in /workload/cmd/*/; do \
+        name=$(basename "$cmd_dir"); \
+        CGO_ENABLED=0 go build -o "/out/${name}" "./cmd/${name}/"; \
+    done
 
+# =============================================================================
+# Stage 5: Workload driver image
+# =============================================================================
 FROM debian:bookworm-slim AS workload
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates bash curl && \
-    rm -rf /var/lib/apt/lists/*
+    ca-certificates \
+    bash \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY --from=workload-builder /workload /usr/local/bin/workload
+# Copy compiled test command binaries into the test template directory
+COPY --from=workload-builder /out/ /opt/antithesis/test/v1/rqlite/
 
-# Copy setup-complete script as fallback
-COPY antithesis/setup-complete.sh /usr/local/bin/setup-complete.sh
-RUN chmod +x /usr/local/bin/setup-complete.sh
+# Ensure all test commands are executable
+RUN chmod +x /opt/antithesis/test/v1/rqlite/*
 
-# Copy test commands into the test template directory
-COPY --from=workload-builder /test-cmds/ /opt/antithesis/test/v1/rqlite/
+# Copy setup-complete script
+COPY antithesis/setup-complete.sh /opt/antithesis/setup-complete.sh
+RUN chmod +x /opt/antithesis/setup-complete.sh
 
-ENTRYPOINT ["/usr/local/bin/workload"]
+# Workload entrypoint: wait for cluster readiness, emit setup_complete, then sleep
+COPY antithesis/workload-entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]

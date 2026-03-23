@@ -1,4 +1,4 @@
-module github.com/rqlite/rqlite/v10/antithesis/workload
+module rqlite-antithesis-workload
 
 go 1.25.5
 
