@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/rqlite/rqlite/v10/command/proto"
 	"github.com/rqlite/rqlite/v10/internal/random"
 	"github.com/rqlite/sql"
@@ -44,6 +45,10 @@ func Process(stmts []*proto.Statement, rwrand, rwtime bool) (retErr error) {
 	defer func() {
 		if r := recover(); r != nil {
 			stats.Add(numParserPanics, 1)
+			// P18: Parser panic caught by recovery — confirms the panic path is exercised
+			assert.Reachable("SQL parser panic caught by recovery", map[string]any{
+				"panic_value": fmt.Sprintf("%v", r),
+			})
 			retErr = fmt.Errorf("panic during SQL processing: %v", r)
 		}
 	}()

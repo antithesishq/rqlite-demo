@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/antithesishq/antithesis-sdk-go/assert"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/raft"
 	"github.com/rqlite/rqlite/v10/command"
@@ -521,6 +522,7 @@ func (s *Store) Open() (retErr error) {
 	defer func() {
 		if retErr == nil {
 			s.open.Set()
+			assert.Reachable("rqlite store opened successfully", nil)
 		}
 	}()
 
@@ -2535,6 +2537,12 @@ func (s *Store) fsmSnapshot() (fSnap raft.FSMSnapshot, retErr error) {
 	}
 	defer s.snapshotCAS.End()
 
+	// P20: Antithesis reachability — snapshot taken (potentially during active writes)
+	assert.Reachable("snapshot initiated", map[string]any{
+		"node_id":   s.raftID,
+		"fsm_index": s.fsmIdx.Load(),
+	})
+
 	// We want to guarantee that any snapshot results in a fully-sync'ed to disk
 	// SQLite database. This allows us to assume that the database file on disk is
 	// always consistent once a snapshot has been taken successfully. However,
@@ -2762,6 +2770,11 @@ func (s *Store) fsmRestore(rc io.ReadCloser) (retErr error) {
 	s.cdcRegistered.Unset()
 
 	stats.Add(numRestores, 1)
+	// P21: Antithesis reachability — follower installed snapshot from leader
+	assert.Reachable("follower installed snapshot from leader", map[string]any{
+		"node_id":   s.raftID,
+		"fsm_index": s.fsmIdx.Load(),
+	})
 	s.logger.Printf("node restored in %s", time.Since(startT))
 	rc.Close()
 	return nil
@@ -2828,6 +2841,11 @@ func (s *Store) observe() (closeCh, doneCh chan struct{}) {
 						}
 					}
 				case raft.LeaderObservation:
+					// P19: Antithesis reachability — leader election observed
+					assert.Reachable("leader election observed", map[string]any{
+						"node_id":   s.raftID,
+						"leader_id": string(signal.LeaderID),
+					})
 					s.leaderObserversMu.RLock()
 					// check if this node is the leader
 					isLeader := signal.LeaderID == raft.ServerID(s.raftID)
